@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -10,7 +11,7 @@ use objc2_av_foundation::{
     AVCaptureSession, AVCaptureSessionPresetPhoto, AVCaptureStillImageOutput, AVMediaTypeVideo,
     AVVideoCodecKey, AVVideoCodecTypeJPEG,
 };
-use objc2_foundation::{NSData, NSDictionary, NSError, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString, NSURL};
 use std::ffi::c_void;
 
 use objc2::encode::{Encoding, RefEncode};
@@ -27,6 +28,55 @@ unsafe impl RefEncode for opaqueCMSampleBuffer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    list_cameras()?;
+    let device = select_camera(0).expect("Failed to get the requested camera");
+    capture_img(device, "hello")?;
+    Ok(())
+}
+
+fn get_deivces() -> Result<Retained<NSArray<AVCaptureDevice>>, Box<dyn Error>> {
+    unsafe {
+        let media_type = AVMediaTypeVideo.ok_or("AVMediaTypeVideo unavailable")?;
+
+        #[allow(deprecated)]
+        let devices = AVCaptureDevice::devicesWithMediaType(media_type);
+
+        if devices.is_empty() {
+            return Err("No cameras found".into());
+        }
+
+        Ok(devices)
+    }
+}
+
+fn list_cameras() -> Result<(), Box<dyn Error>> {
+    unsafe {
+        let devices = get_deivces()?;
+        // Print all available cameras with their index, name, and unique ID
+        println!("Available cameras:");
+        for (i, dev) in devices.iter().enumerate() {
+            println!("  [{}] {} (ID: {})", i, dev.localizedName(), dev.uniqueID());
+        }
+        Ok(())
+    }
+}
+
+fn select_camera(ind: usize) -> Result<Retained<AVCaptureDevice>, Box<dyn Error>> {
+    unsafe {
+        let devices = get_deivces()?;
+
+        // Option A: Select by index (e.g., index 0 for the first camera, 1 for an external USB webcam)
+        // let selected_index = 0;
+        let device = devices.objectAtIndex(ind);
+        println!("Using camera: {}", device.localizedName());
+        Ok(device)
+    }
+}
+
+fn capture_img(
+    device: Retained<AVCaptureDevice>,
+    img_name: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     unsafe {
         // 1. Create the capture session
         let session = AVCaptureSession::new();
@@ -34,8 +84,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // 2. Get the default video camera
         let media_type = AVMediaTypeVideo.ok_or("AVMediaTypeVideo unavailable")?;
-        let device =
-            AVCaptureDevice::defaultDeviceWithMediaType(media_type).ok_or("No camera found")?;
+        // let device =
+        //     AVCaptureDevice::defaultDeviceWithMediaType(media_type).ok_or("No camera found")?;
 
         // 3. Create device input and attach it to the session
         let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
@@ -116,7 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let jpeg_data = rx.recv_timeout(Duration::from_secs(5))??;
         session.stopRunning();
 
-        let path = NSString::from_str("capture.jpg");
+        let path = NSString::from_str(&format!("{}.jpg", img_name));
         let url = NSURL::fileURLWithPath(&path);
         jpeg_data.writeToURL_atomically(&url, true);
 
