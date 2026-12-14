@@ -1,20 +1,34 @@
-use std::error::Error;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+use std::{error::Error, process::exit};
+
+use chrono::offset::Local;
+
+use clap::{Args, Parser};
 
 use block2::RcBlock;
-use objc2::runtime::ProtocolObject;
-use objc2::{ClassType, msg_send, rc::Retained};
+use chrono::{format::Fixed::Internal, TimeDelta};
+use objc2::{msg_send, rc::Retained, ClassType};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureInput, AVCaptureOutput,
     AVCaptureSession, AVCaptureSessionPresetPhoto, AVCaptureStillImageOutput, AVMediaTypeVideo,
     AVVideoCodecKey, AVVideoCodecTypeJPEG,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString, NSURL};
-use std::ffi::c_void;
 
 use objc2::encode::{Encoding, RefEncode};
+
+#[derive(Parser, Debug)]
+#[command(version, about, long_about=None)]
+struct Params {
+    #[arg(short, long, conflicts_with_all = ["capture", "timeout"])]
+    list: bool,
+    #[arg(short, long, value_name = "CAMERA")]
+    capture: Option<usize>,
+    #[arg(short, long, value_name = "MINUTES")]
+    timeout: Option<u32>,
+}
 
 #[repr(C)]
 #[allow(non_camel_case_types)]
@@ -28,9 +42,27 @@ unsafe impl RefEncode for opaqueCMSampleBuffer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    list_cameras()?;
-    let device = select_camera(0).expect("Failed to get the requested camera");
-    capture_img(device, "hello")?;
+    let args = Params::parse();
+
+    println!("list: {}, capture: {:?}", args.list, args.capture);
+    if args.list {
+        list_cameras()?;
+        exit(0);
+    }
+
+    let device_index = args.capture.expect("Camera id not provided");
+    let timeout_seconds = args.timeout.unwrap_or(60) as i64;
+
+    let device = select_camera(device_index).expect("Failed to get the requested camera");
+    let mut last_frame_moment = Local::now();
+    loop {
+        let next_shot = last_frame_moment + TimeDelta::minutes(timeout_seconds);
+        let now_str = last_frame_moment.format("%Y-%m-%d_%H-%M-%S");
+        capture_img(&device, &now_str.to_string())?;
+        let time_to_sleep = next_shot - Local::now();
+        last_frame_moment = next_shot;
+        thread::sleep(time_to_sleep.to_std().unwrap());
+    }
     Ok(())
 }
 
@@ -55,6 +87,12 @@ fn list_cameras() -> Result<(), Box<dyn Error>> {
         // Print all available cameras with their index, name, and unique ID
         println!("Available cameras:");
         for (i, dev) in devices.iter().enumerate() {
+            let d = select_camera(i)?;
+            capture_img(
+                &d,
+                &format!("{}_{}_{}", i, dev.localizedName(), dev.uniqueID()),
+            )?;
+
             println!("  [{}] {} (ID: {})", i, dev.localizedName(), dev.uniqueID());
         }
         Ok(())
@@ -74,7 +112,7 @@ fn select_camera(ind: usize) -> Result<Retained<AVCaptureDevice>, Box<dyn Error>
 }
 
 fn capture_img(
-    device: Retained<AVCaptureDevice>,
+    device: &Retained<AVCaptureDevice>,
     img_name: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     unsafe {
@@ -84,8 +122,6 @@ fn capture_img(
 
         // 2. Get the default video camera
         let media_type = AVMediaTypeVideo.ok_or("AVMediaTypeVideo unavailable")?;
-        // let device =
-        //     AVCaptureDevice::defaultDeviceWithMediaType(media_type).ok_or("No camera found")?;
 
         // 3. Create device input and attach it to the session
         let input = AVCaptureDeviceInput::deviceInputWithDevice_error(&device)
@@ -101,10 +137,10 @@ fn capture_img(
         // 4. Configure AVCaptureStillImageOutput for JPEG
         let output = AVCaptureStillImageOutput::new();
         let codec_key = AVVideoCodecKey.ok_or("AVVideoCodecKey unavailable")?;
-        let jpeg_val = AVVideoCodecTypeJPEG.ok_or("AVVideoCodecTypeJPEG unavailable")?;
+        let jpeg_val = NSString::from_str("jpeg");
 
         let settings =
-            NSDictionary::from_slices(&[codec_key], &[jpeg_val as &objc2::runtime::AnyObject]);
+            NSDictionary::from_slices(&[codec_key], &[&*jpeg_val as &objc2::runtime::AnyObject]);
         output.setOutputSettings(settings.cast_unchecked());
 
         let output_base: &AVCaptureOutput = &output;
@@ -155,8 +191,6 @@ fn capture_img(
             },
         );
 
-        // output
-        //     .captureStillImageAsynchronouslyFromConnection_completionHandler(&connection, &handler);
         let _: () = msg_send![
             &*output,
             captureStillImageAsynchronouslyFromConnection: &*connection,
@@ -170,7 +204,7 @@ fn capture_img(
         let url = NSURL::fileURLWithPath(&path);
         jpeg_data.writeToURL_atomically(&url, true);
 
-        println!("Saved capture.jpg ({} bytes)", jpeg_data.length());
+        println!("Saved {}.jpg ({} bytes)", img_name, jpeg_data.length());
     }
 
     Ok(())
