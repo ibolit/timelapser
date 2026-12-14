@@ -26,4 +26,4 @@ objc2-av-foundation = { version = "0.3", features = [
     "AVVideoSettings",
 ] }
 chrono = "0.4.46"
-clap = { version = "4.6.10", features = ["derive"] }
+clap = { version = "2.34.0"}

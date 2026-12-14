@@ -5,7 +5,7 @@ use std::{error::Error, process::exit};
 
 use chrono::offset::Local;
 
-use clap::Parser;
+use clap::{value_t, App, Arg};
 
 use block2::RcBlock;
 use chrono::TimeDelta;
@@ -19,17 +19,6 @@ use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString, NSURL};
 
 use objc2::encode::{Encoding, RefEncode};
 
-#[derive(Parser, Debug)]
-#[command(version, about, long_about=None)]
-struct Params {
-    #[arg(short, long, conflicts_with_all = ["capture", "timeout"])]
-    list: bool,
-    #[arg(short, long, value_name = "CAMERA")]
-    capture: Option<usize>,
-    #[arg(short, long, value_name = "MINUTES")]
-    timeout: Option<u32>,
-}
-
 #[repr(C)]
 #[allow(non_camel_case_types)]
 struct opaqueCMSampleBuffer {
@@ -42,16 +31,39 @@ unsafe impl RefEncode for opaqueCMSampleBuffer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Params::parse();
+    let app = App::new("timelapser")
+        .version("1.0")
+        .arg(
+            Arg::with_name("list")
+                .short("l")
+                .long("list")
+                .takes_value(false)
+                .conflicts_with_all(&["capture", "timeout"]),
+        )
+        .arg(
+            Arg::with_name("capture")
+                .short("c")
+                .long("capture")
+                .value_name("CAMERA")
+                .required(false),
+        )
+        .arg(
+            Arg::with_name("timeout")
+                .short("t")
+                .long("timeout")
+                .value_name("MINUTES")
+                .required(false)
+                .requires("capture"),
+        );
 
-    println!("list: {}, capture: {:?}", args.list, args.capture);
-    if args.list {
+    let matches = app.get_matches();
+    if matches.is_present("list") {
         list_cameras()?;
         exit(0);
     }
 
-    let device_index = args.capture.expect("Camera id not provided");
-    let timeout_seconds = args.timeout.unwrap_or(60) as i64;
+    let device_index = value_t!(matches, "capture", usize).unwrap_or_else(|e| e.exit());
+    let timeout_seconds = value_t!(matches, "timeout", usize).unwrap_or_else(|e| e.exit()) as i64;
 
     let device = select_camera(device_index).expect("Failed to get the requested camera");
     let mut last_frame_moment = Local::now();
