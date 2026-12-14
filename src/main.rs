@@ -5,15 +5,15 @@ use std::{error::Error, process::exit};
 
 use chrono::offset::Local;
 
-use clap::{Args, Parser};
+use clap::Parser;
 
 use block2::RcBlock;
-use chrono::{format::Fixed::Internal, TimeDelta};
+use chrono::TimeDelta;
 use objc2::{msg_send, rc::Retained, ClassType};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureInput, AVCaptureOutput,
     AVCaptureSession, AVCaptureSessionPresetPhoto, AVCaptureStillImageOutput, AVMediaTypeVideo,
-    AVVideoCodecKey, AVVideoCodecTypeJPEG,
+    AVVideoCodecKey,
 };
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString, NSURL};
 
@@ -63,7 +63,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_frame_moment = next_shot;
         thread::sleep(time_to_sleep.to_std().unwrap());
     }
-    Ok(())
 }
 
 fn get_deivces() -> Result<Retained<NSArray<AVCaptureDevice>>, Box<dyn Error>> {
@@ -103,8 +102,7 @@ fn select_camera(ind: usize) -> Result<Retained<AVCaptureDevice>, Box<dyn Error>
     unsafe {
         let devices = get_deivces()?;
 
-        // Option A: Select by index (e.g., index 0 for the first camera, 1 for an external USB webcam)
-        // let selected_index = 0;
+        // Select by index (e.g., index 0 for the first camera, 1 for an external USB webcam)
         let device = devices.objectAtIndex(ind);
         println!("Using camera: {}", device.localizedName());
         Ok(device)
