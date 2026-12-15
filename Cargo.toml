@@ -27,3 +27,4 @@ objc2-av-foundation = { version = "0.3", features = [
 ] }
 chrono = "0.4.46"
 clap = { version = "2.34.0"}
+regex = "1.13.2"

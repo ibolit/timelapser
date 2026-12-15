@@ -8,7 +8,7 @@ use chrono::offset::Local;
 use clap::{value_t, App, Arg};
 
 use block2::RcBlock;
-use chrono::TimeDelta;
+use chrono::{NaiveTime, TimeDelta};
 use objc2::{msg_send, rc::Retained, ClassType};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureInput, AVCaptureOutput,
@@ -18,6 +18,8 @@ use objc2_av_foundation::{
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString, NSURL};
 
 use objc2::encode::{Encoding, RefEncode};
+
+use regex::Regex;
 
 #[repr(C)]
 #[allow(non_camel_case_types)]
@@ -35,23 +37,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .version("1.0")
         .arg(
             Arg::with_name("list")
-                .short("l")
+                // .short("l")
                 .long("list")
                 .takes_value(false)
                 .conflicts_with_all(&["capture", "timeout"]),
         )
         .arg(
             Arg::with_name("capture")
-                .short("c")
+                // .short("c")
                 .long("capture")
                 .value_name("CAMERA")
                 .required(false),
         )
         .arg(
             Arg::with_name("timeout")
-                .short("t")
+                // .short("t")
                 .long("timeout")
                 .value_name("MINUTES")
+                .required(false)
+                .requires("capture"),
+        )
+        .arg(
+            Arg::with_name("sleep")
+                // .short("s")
+                .long("sleep")
+                .value_name("HH.MM-HH.MM")
                 .required(false)
                 .requires("capture"),
         );
@@ -63,17 +73,78 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let device_index = value_t!(matches, "capture", usize).unwrap_or_else(|e| e.exit());
-    let timeout_seconds = value_t!(matches, "timeout", usize).unwrap_or_else(|e| e.exit()) as i64;
+    let timeout_minutes = matches
+        .value_of("timeout")
+        .unwrap_or("1")
+        .parse::<u32>()
+        .expect("Bad value for timeout") as i64;
+
+    let sleep_time = matches.value_of("sleep");
+    let sleep_time =
+        SleepTime::from_time_str(sleep_time).expect("Bad format for sleep time interval");
 
     let device = select_camera(device_index).expect("Failed to get the requested camera");
     let mut last_frame_moment = Local::now();
     loop {
-        let next_shot = last_frame_moment + TimeDelta::minutes(timeout_seconds);
+        let next_shot = last_frame_moment + TimeDelta::minutes(timeout_minutes);
         let now_str = last_frame_moment.format("%Y-%m-%d_%H-%M-%S");
-        capture_img(&device, &now_str.to_string())?;
-        let time_to_sleep = next_shot - Local::now();
+        if sleep_time.awake() {
+            capture_img(&device, &now_str.to_string())?;
+        }
+
+        let local_now = Local::now();
+        let time_to_sleep = next_shot - local_now;
         last_frame_moment = next_shot;
         thread::sleep(time_to_sleep.to_std().unwrap());
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct SleepTime {
+    from: NaiveTime,
+    to: NaiveTime,
+}
+
+impl SleepTime {
+    fn from_time_str(sleep_time_str: Option<&str>) -> Option<Self> {
+        match sleep_time_str {
+            None => {
+                return Some(SleepTime {
+                    from: NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
+                    to: NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
+                })
+            }
+            Some(sleep_time_str) => {
+                let re = Regex::new(
+                    r"(?P<from_h>\d{1,2}).(?P<from_m>\d{2})-(?P<to_h>\d{1,2}).(?P<to_m>\d{2})",
+                )
+                .expect("Invalid regex, dude");
+                if let Some(caps) = re.captures(sleep_time_str) {
+                    let parse = |s: &str| -> Option<u32> { caps[s].parse::<u32>().ok() };
+
+                    let from = NaiveTime::from_hms_opt(parse("from_h")?, parse("from_m")?, 0)?;
+                    let to = NaiveTime::from_hms_opt(parse("to_h")?, parse("to_m")?, 0)?;
+                    return Some(Self { from, to });
+                } else {
+                    println!("Wrong format for sleep time: must be HH.MM-HH.MM");
+                    return None;
+                }
+            }
+        }
+    }
+
+    fn awake(&self) -> bool {
+        !self.internal_should_sleep(Local::now().time())
+    }
+
+    fn internal_should_sleep(&self, time: NaiveTime) -> bool {
+        if self.from > self.to {
+            return time > self.from || time < self.to;
+        } else if self.from < self.to {
+            return time > self.from && time < self.to;
+        }
+        // if both are equal, we don't sleep
+        false
     }
 }
 
@@ -218,4 +289,76 @@ fn capture_img(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    #[test]
+    fn test_sleep_time_from_time_str() {
+        let sleep_time = SleepTime::from_time_str(Some("22.00-08.00")).expect("Must be Some");
+        assert_eq!(
+            sleep_time,
+            SleepTime {
+                from: NaiveTime::from_hms_opt(22, 00, 00).unwrap(),
+                to: NaiveTime::from_hms_opt(8, 00, 00).unwrap(),
+            }
+        );
+
+        SleepTime::from_time_str(Some("22.00-8.00")).expect("Must accept single digit hours");
+        assert_eq!(None, SleepTime::from_time_str(Some("25.00-8.00")));
+    }
+
+    #[test]
+    fn test_sleep_time_should_sleep() {
+        let sleep_time = SleepTime::from_time_str(Some("22.00-08.00")).expect("Must be Some");
+        assert_eq!(
+            true,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(22, 0, 1).unwrap())
+        );
+        assert_eq!(
+            true,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(07, 59, 59).unwrap())
+        );
+        assert_eq!(
+            false,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(22, 00, 00).unwrap())
+        );
+        assert_eq!(
+            false,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(8, 00, 00).unwrap())
+        );
+    }
+    #[test]
+    fn test_sleep_time_should_sleep_2() {
+        let sleep_time = SleepTime::from_time_str(Some("8.00-22.00")).expect("Must be Some");
+        assert_eq!(
+            false,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(22, 0, 0).unwrap())
+        );
+        assert_eq!(
+            false,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(08, 00, 00).unwrap())
+        );
+        assert_eq!(
+            true,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(21, 59, 59).unwrap())
+        );
+        assert_eq!(
+            true,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(8, 00, 01).unwrap())
+        );
+    }
+    #[test]
+    fn test_sleep_time_should_sleep_3() {
+        let sleep_time = SleepTime::from_time_str(Some("8.00-8.00")).expect("Must be Some");
+        assert_eq!(
+            false,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(8, 0, 0).unwrap())
+        );
+        assert_eq!(
+            false,
+            sleep_time.internal_should_sleep(NaiveTime::from_hms_opt(09, 00, 00).unwrap())
+        );
+    }
 }

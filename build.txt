@@ -2,3 +2,7 @@ MACOSX_DEPLOYMENT_TARGET=10.10 cargo +1.73.0 build --release --target x86_64-app
 
 
 ffmpeg -framerate 24 -pattern_type glob -i "*.jpg" -c:v libx264 -pix_fmt yuv420p perets.14.mp4
+
+
+
+// cp /Volumes/admin/Documents/*-{00,15,30,45}-??.jpg . && sips -r 180 *.jpg && ffmpeg -framerate 24 -pattern_type glob -i "*.jpg" -c:v libx264 -pix_fmt yuv420p perets.14.mp4 && say "Done making the film, dude"
