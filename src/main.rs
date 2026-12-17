@@ -15,7 +15,7 @@ use objc2_av_foundation::{
     AVCaptureSession, AVCaptureSessionPresetPhoto, AVCaptureStillImageOutput, AVMediaTypeVideo,
     AVVideoCodecKey,
 };
-use objc2_foundation::{NSData, NSDictionary, NSError, NSString, NSURL};
+use objc2_foundation::{NSData, NSDictionary, NSError, NSString};
 
 use objc2::encode::{Encoding, RefEncode};
 
@@ -33,70 +33,102 @@ unsafe impl RefEncode for opaqueCMSampleBuffer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let app = App::new("timelapser")
-        .version("1.0")
-        .arg(
-            Arg::with_name("list")
-                // .short("l")
-                .long("list")
-                .takes_value(false)
-                .conflicts_with_all(&["capture", "timeout"]),
-        )
-        .arg(
-            Arg::with_name("capture")
-                // .short("c")
-                .long("capture")
-                .value_name("CAMERA")
-                .required(false),
-        )
-        .arg(
-            Arg::with_name("timeout")
-                // .short("t")
-                .long("timeout")
-                .value_name("MINUTES")
-                .required(false)
-                .requires("capture"),
-        )
-        .arg(
-            Arg::with_name("sleep")
-                // .short("s")
-                .long("sleep")
-                .value_name("HH.MM-HH.MM")
-                .required(false)
-                .requires("capture"),
-        );
-
-    let matches = app.get_matches();
-    if matches.is_present("list") {
-        list_cameras()?;
-        exit(0);
-    }
-
-    let device_index = value_t!(matches, "capture", usize).unwrap_or_else(|e| e.exit());
-    let timeout_minutes = matches
-        .value_of("timeout")
-        .unwrap_or("1")
-        .parse::<u32>()
-        .expect("Bad value for timeout") as i64;
-
-    let sleep_time = matches.value_of("sleep");
-    let sleep_time =
-        SleepTime::from_time_str(sleep_time).expect("Bad format for sleep time interval");
-
-    let device = get_deivces()?[device_index].clone();
-    let mut last_frame_moment = Local::now();
-    loop {
-        let next_shot = last_frame_moment + TimeDelta::minutes(timeout_minutes);
-        let now_str = last_frame_moment.format("%Y-%m-%d_%H-%M-%S");
-        if sleep_time.is_awake() {
-            let img_data = capture_img(&device)?;
-            fs::write(format!("{}.jpg", now_str), &img_data)?;
+    let config = Config::init();
+    match config {
+        Config::List => {
+            list_cameras()?;
+            exit(0);
         }
+        Config::Capture {
+            camera,
+            timeout,
+            sleep_time,
+        } => {
+            let device = get_deivces()?[camera].clone();
+            let mut last_frame_moment = Local::now();
+            loop {
+                let next_shot = last_frame_moment + timeout;
+                let now_str = last_frame_moment.format("%Y-%m-%d_%H-%M-%S");
+                if sleep_time.is_awake() {
+                    let img_data = capture_img(&device)?;
+                    fs::write(format!("{}.jpg", now_str), &img_data)?;
+                }
 
-        let local_now = Local::now();
-        let time_to_sleep = next_shot - local_now;
-        last_frame_moment = next_shot;
-        thread::sleep(time_to_sleep.to_std().unwrap());
+                let local_now = Local::now();
+                let time_to_sleep = next_shot - local_now;
+                last_frame_moment = next_shot;
+                thread::sleep(time_to_sleep.to_std().unwrap());
+            }
+        }
+    }
+}
+
+enum Config {
+    List,
+    Capture {
+        camera: usize,
+        timeout: TimeDelta,
+        sleep_time: SleepTime,
+    },
+}
+
+impl Config {
+    fn init() -> Self {
+        let app = App::new("timelapser")
+            .version("1.0")
+            .arg(
+                Arg::with_name("list")
+                    // .short("l")
+                    .long("list")
+                    .takes_value(false)
+                    .conflicts_with_all(&["capture", "timeout", "sleep"]),
+            )
+            .arg(
+                Arg::with_name("capture")
+                    // .short("c")
+                    .long("capture")
+                    .value_name("CAMERA")
+                    .required(false),
+            )
+            .arg(
+                Arg::with_name("timeout")
+                    // .short("t")
+                    .long("timeout")
+                    .value_name("MINUTES")
+                    .required(false)
+                    .requires("capture"),
+            )
+            .arg(
+                Arg::with_name("sleep")
+                    // .short("s")
+                    .long("sleep")
+                    .value_name("HH.MM-HH.MM")
+                    .required(false)
+                    .requires("capture"),
+            );
+
+        let matches = app.get_matches();
+
+        if matches.is_present("list") {
+            return Self::List;
+        } else {
+            let device_index = value_t!(matches, "capture", usize).unwrap_or_else(|e| e.exit());
+            let timeout = matches
+                .value_of("timeout")
+                .unwrap_or("1")
+                .parse::<u32>()
+                .expect("Bad value for timeout") as i64;
+            let timeout = TimeDelta::minutes(timeout);
+
+            let sleep_time = matches.value_of("sleep");
+            let sleep_time =
+                SleepTime::from_time_str(sleep_time).expect("Bad format for sleep time interval");
+            return Self::Capture {
+                camera: device_index,
+                timeout: timeout,
+                sleep_time: sleep_time,
+            };
+        }
     }
 }
 
