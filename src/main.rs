@@ -53,18 +53,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     fs::write(format!("{}.jpg", now_str), &img_data)?;
                 }
 
-                let mut next_shot = last_frame_moment;
-                loop {
-                    let local_now = Local::now();
-                    next_shot += timeout;
-                    if next_shot <= local_now {
-                        continue;
-                    }
-                    let time_to_sleep = next_shot - local_now;
-                    last_frame_moment = next_shot;
-                    thread::sleep(time_to_sleep.to_std().unwrap());
-                    break;
+                let right_now = Local::now();
+                let elapsed = right_now - last_frame_moment;
+                let division = elapsed.as_seconds_f64() / timeout.as_seconds_f64();
+                let multiplicator = division.floor() + 1.0;
+                let new_timeout = timeout * multiplicator as i32;
+                let time_to_sleep = new_timeout - elapsed;
+
+                last_frame_moment += new_timeout;
+                if multiplicator > 1.0 {
+                    println!("Skipping a frame at {}", right_now);
                 }
+                thread::sleep(time_to_sleep.to_std().unwrap());
             }
         }
     }
