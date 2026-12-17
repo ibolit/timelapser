@@ -47,17 +47,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let device = get_deivces()?[camera].clone();
             let mut last_frame_moment = Local::now();
             loop {
-                let next_shot = last_frame_moment + timeout;
                 let now_str = last_frame_moment.format("%Y-%m-%d_%H-%M-%S");
                 if sleep_time.is_awake() {
                     let img_data = capture_img(&device)?;
                     fs::write(format!("{}.jpg", now_str), &img_data)?;
                 }
 
-                let local_now = Local::now();
-                let time_to_sleep = next_shot - local_now;
-                last_frame_moment = next_shot;
-                thread::sleep(time_to_sleep.to_std().unwrap());
+                let mut next_shot = last_frame_moment;
+                loop {
+                    let local_now = Local::now();
+                    next_shot += timeout;
+                    if next_shot <= local_now {
+                        continue;
+                    }
+                    let time_to_sleep = next_shot - local_now;
+                    last_frame_moment = next_shot;
+                    thread::sleep(time_to_sleep.to_std().unwrap());
+                    break;
+                }
             }
         }
     }
