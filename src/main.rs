@@ -1,6 +1,6 @@
+use std::error::Error;
 use std::sync::mpsc;
 use std::time::Duration;
-use std::{error::Error, process::exit};
 use std::{fs, thread};
 
 use chrono::offset::Local;
@@ -32,7 +32,7 @@ unsafe impl RefEncode for opaqueCMSampleBuffer {
         Encoding::Pointer(&Encoding::Struct("opaqueCMSampleBuffer", &[]));
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn Error>> {
     let config = Config::init();
     match config {
         Config::List => Ok(list_cameras()?),
@@ -45,14 +45,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut ticker = Ticker::new(timeout);
             loop {
                 let now = ticker.get_tick_time_blocking();
-                let now_str = now.format("%Y-%m-%d_%H-%M-%S");
                 if sleep_time.is_awake() {
                     let img_data = capture_img(&device)?;
-                    fs::write(format!("{}.jpg", now_str), &img_data)?;
+                    save_image(&img_data, now)?;
                 }
             }
         }
     }
+}
+
+fn save_image(img_data: &Vec<u8>, now: DateTime<Local>) -> Result<(), Box<dyn Error>> {
+    let the_date = now.date_naive();
+    let date_str = the_date.format("%Y-%m-%d");
+    fs::create_dir_all(format!("{}", date_str))?;
+    let now_str = now.format("%Y-%m-%d_%H-%M-%S");
+    fs::write(format!("{}/{}.jpg", date_str, now_str), &img_data)?;
+    Ok(())
 }
 
 struct Ticker {
