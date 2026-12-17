@@ -1,7 +1,7 @@
 use std::sync::mpsc;
-use std::thread;
 use std::time::Duration;
 use std::{error::Error, process::exit};
+use std::{fs, thread};
 
 use chrono::offset::Local;
 
@@ -15,7 +15,7 @@ use objc2_av_foundation::{
     AVCaptureSession, AVCaptureSessionPresetPhoto, AVCaptureStillImageOutput, AVMediaTypeVideo,
     AVVideoCodecKey,
 };
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSString, NSURL};
+use objc2_foundation::{NSData, NSDictionary, NSError, NSString, NSURL};
 
 use objc2::encode::{Encoding, RefEncode};
 
@@ -83,13 +83,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sleep_time =
         SleepTime::from_time_str(sleep_time).expect("Bad format for sleep time interval");
 
-    let device = select_camera(device_index).expect("Failed to get the requested camera");
+    let device = get_deivces()?[device_index].clone();
     let mut last_frame_moment = Local::now();
     loop {
         let next_shot = last_frame_moment + TimeDelta::minutes(timeout_minutes);
         let now_str = last_frame_moment.format("%Y-%m-%d_%H-%M-%S");
-        if sleep_time.awake() {
-            capture_img(&device, &now_str.to_string())?;
+        if sleep_time.is_awake() {
+            let img_data = capture_img(&device)?;
+            fs::write(format!("{}.jpg", now_str), &img_data)?;
         }
 
         let local_now = Local::now();
@@ -133,7 +134,7 @@ impl SleepTime {
         }
     }
 
-    fn awake(&self) -> bool {
+    fn is_awake(&self) -> bool {
         !self.internal_should_sleep(Local::now().time())
     }
 
@@ -148,7 +149,7 @@ impl SleepTime {
     }
 }
 
-fn get_deivces() -> Result<Retained<NSArray<AVCaptureDevice>>, Box<dyn Error>> {
+fn get_deivces() -> Result<Vec<Retained<AVCaptureDevice>>, Box<dyn Error>> {
     unsafe {
         let media_type = AVMediaTypeVideo.ok_or("AVMediaTypeVideo unavailable")?;
 
@@ -158,6 +159,8 @@ fn get_deivces() -> Result<Retained<NSArray<AVCaptureDevice>>, Box<dyn Error>> {
         if devices.is_empty() {
             return Err("No cameras found".into());
         }
+
+        let devices: Vec<Retained<AVCaptureDevice>> = devices.iter().collect();
 
         Ok(devices)
     }
@@ -169,10 +172,10 @@ fn list_cameras() -> Result<(), Box<dyn Error>> {
         // Print all available cameras with their index, name, and unique ID
         println!("Available cameras:");
         for (i, dev) in devices.iter().enumerate() {
-            let d = select_camera(i)?;
-            capture_img(
-                &d,
-                &format!("{}_{}_{}", i, dev.localizedName(), dev.uniqueID()),
+            let img_data = capture_img(&dev)?;
+            fs::write(
+                format!("{}_{}_{}.jpg", i, dev.localizedName(), dev.uniqueID()),
+                &img_data,
             )?;
 
             println!("  [{}] {} (ID: {})", i, dev.localizedName(), dev.uniqueID());
@@ -181,21 +184,7 @@ fn list_cameras() -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn select_camera(ind: usize) -> Result<Retained<AVCaptureDevice>, Box<dyn Error>> {
-    unsafe {
-        let devices = get_deivces()?;
-
-        // Select by index (e.g., index 0 for the first camera, 1 for an external USB webcam)
-        let device = devices.objectAtIndex(ind);
-        println!("Using camera: {}", device.localizedName());
-        Ok(device)
-    }
-}
-
-fn capture_img(
-    device: &Retained<AVCaptureDevice>,
-    img_name: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn capture_img(device: &Retained<AVCaptureDevice>) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     unsafe {
         // 1. Create the capture session
         let session = AVCaptureSession::new();
@@ -279,16 +268,11 @@ fn capture_img(
         ];
         // 8. Wait for the callback and write the JPEG to disk
         let jpeg_data = rx.recv_timeout(Duration::from_secs(5))??;
+
         session.stopRunning();
-
-        let path = NSString::from_str(&format!("{}.jpg", img_name));
-        let url = NSURL::fileURLWithPath(&path);
-        jpeg_data.writeToURL_atomically(&url, true);
-
-        println!("Saved {}.jpg ({} bytes)", img_name, jpeg_data.length());
+        let rust_data = jpeg_data.to_vec();
+        Ok(rust_data)
     }
-
-    Ok(())
 }
 
 #[cfg(test)]
