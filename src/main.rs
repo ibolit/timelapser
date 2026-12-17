@@ -35,10 +35,7 @@ unsafe impl RefEncode for opaqueCMSampleBuffer {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::init();
     match config {
-        Config::List => {
-            list_cameras()?;
-            exit(0);
-        }
+        Config::List => Ok(list_cameras()?),
         Config::Capture {
             camera,
             timeout,
@@ -47,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let device = get_deivces()?[camera].clone();
             let mut ticker = Ticker::new(timeout);
             loop {
-                let now = ticker.get_tick_time();
+                let now = ticker.get_tick_time_blocking();
                 let now_str = now.format("%Y-%m-%d_%H-%M-%S");
                 if sleep_time.is_awake() {
                     let img_data = capture_img(&device)?;
@@ -71,7 +68,7 @@ impl Ticker {
         }
     }
 
-    fn get_tick_time(&mut self) -> DateTime<Local> {
+    fn get_tick_time_blocking(&mut self) -> DateTime<Local> {
         return match &mut self.last_frame_moment {
             None => {
                 let right_now = Local::now();
