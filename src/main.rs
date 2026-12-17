@@ -8,7 +8,7 @@ use chrono::offset::Local;
 use clap::{value_t, App, Arg};
 
 use block2::RcBlock;
-use chrono::{NaiveTime, TimeDelta};
+use chrono::{DateTime, NaiveTime, TimeDelta};
 use objc2::{msg_send, rc::Retained, ClassType};
 use objc2_av_foundation::{
     AVCaptureConnection, AVCaptureDevice, AVCaptureDeviceInput, AVCaptureInput, AVCaptureOutput,
@@ -45,28 +45,55 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sleep_time,
         } => {
             let device = get_deivces()?[camera].clone();
-            let mut last_frame_moment = Local::now();
+            let mut ticker = Ticker::new(timeout);
             loop {
-                let now_str = last_frame_moment.format("%Y-%m-%d_%H-%M-%S");
+                let now = ticker.get_tick_time();
+                let now_str = now.format("%Y-%m-%d_%H-%M-%S");
                 if sleep_time.is_awake() {
                     let img_data = capture_img(&device)?;
                     fs::write(format!("{}.jpg", now_str), &img_data)?;
                 }
+            }
+        }
+    }
+}
 
+struct Ticker {
+    timeout: TimeDelta,
+    last_frame_moment: Option<DateTime<Local>>,
+}
+
+impl Ticker {
+    fn new(timeout: TimeDelta) -> Self {
+        Self {
+            timeout,
+            last_frame_moment: None,
+        }
+    }
+
+    fn get_tick_time(&mut self) -> DateTime<Local> {
+        return match &mut self.last_frame_moment {
+            None => {
                 let right_now = Local::now();
-                let elapsed = right_now - last_frame_moment;
-                let division = elapsed.as_seconds_f64() / timeout.as_seconds_f64();
+                self.last_frame_moment = Some(right_now);
+                right_now
+            }
+            Some(last_frame_moment) => {
+                let right_now = Local::now();
+                let elapsed = right_now - *last_frame_moment;
+                let division = elapsed.as_seconds_f64() / self.timeout.as_seconds_f64();
                 let multiplicator = division.floor() + 1.0;
-                let new_timeout = timeout * multiplicator as i32;
+                let new_timeout = self.timeout * multiplicator as i32;
                 let time_to_sleep = new_timeout - elapsed;
 
-                last_frame_moment += new_timeout;
+                *last_frame_moment += new_timeout;
                 if multiplicator > 1.0 {
                     println!("Skipping a frame at {}", right_now);
                 }
                 thread::sleep(time_to_sleep.to_std().unwrap());
+                *last_frame_moment
             }
-        }
+        };
     }
 }
 
