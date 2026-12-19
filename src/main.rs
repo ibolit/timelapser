@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::error::Error;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -5,7 +6,7 @@ use std::{fs, thread};
 
 use chrono::offset::Local;
 
-use clap::{value_t, App, Arg};
+use clap::{values_t, App, Arg};
 
 use block2::RcBlock;
 use chrono::{DateTime, NaiveTime, TimeDelta};
@@ -37,29 +38,37 @@ fn main() -> Result<(), Box<dyn Error>> {
     match config {
         Config::List => Ok(list_cameras()?),
         Config::Capture {
-            camera,
+            cameras,
             timeout,
             sleep_time,
         } => {
-            let device = get_deivces()?[camera].clone();
+            let devices_vec = get_deivces()?;
+            let mut devices: HashMap<usize, Retained<AVCaptureDevice>> = HashMap::new();
+            for c in cameras {
+                devices.insert(c, devices_vec[c].clone());
+            }
+
             let mut ticker = Ticker::new(timeout);
             loop {
                 let now = ticker.get_tick_time_blocking();
                 if sleep_time.is_awake() {
-                    let img_data = capture_img(&device)?;
-                    save_image(&img_data, now)?;
+                    for (i, d) in &devices {
+                        let img_data = capture_img(&d)?;
+                        save_image(&img_data, now, *i)?;
+                    }
                 }
             }
         }
     }
 }
 
-fn save_image(img_data: &Vec<u8>, now: DateTime<Local>) -> Result<(), Box<dyn Error>> {
+fn save_image(img_data: &Vec<u8>, now: DateTime<Local>, i: usize) -> Result<(), Box<dyn Error>> {
     let the_date = now.date_naive();
     let date_str = the_date.format("%Y-%m-%d");
-    fs::create_dir_all(format!("{}", date_str))?;
+    let dir = format!("{}/{}", i, date_str);
+    fs::create_dir_all(&dir)?;
     let now_str = now.format("%Y-%m-%d_%H-%M-%S");
-    fs::write(format!("{}/{}.jpg", date_str, now_str), &img_data)?;
+    fs::write(format!("{}/{}.jpg", dir, now_str), &img_data)?;
     Ok(())
 }
 
@@ -105,7 +114,7 @@ impl Ticker {
 enum Config {
     List,
     Capture {
-        camera: usize,
+        cameras: Vec<usize>,
         timeout: TimeDelta,
         sleep_time: SleepTime,
     },
@@ -127,7 +136,9 @@ impl Config {
                     // .short("c")
                     .long("capture")
                     .value_name("CAMERA")
-                    .required(false),
+                    .required(false)
+                    .multiple(true)
+                    .takes_value(true),
             )
             .arg(
                 Arg::with_name("timeout")
@@ -151,7 +162,8 @@ impl Config {
         if matches.is_present("list") {
             return Self::List;
         } else {
-            let device_index = value_t!(matches, "capture", usize).unwrap_or_else(|e| e.exit());
+            let device_indexes: Vec<usize> =
+                values_t!(matches, "capture", usize).expect("Camera must be present");
             let timeout = matches
                 .value_of("timeout")
                 .unwrap_or("1")
@@ -163,7 +175,7 @@ impl Config {
             let sleep_time =
                 SleepTime::from_time_str(sleep_time).expect("Bad format for sleep time interval");
             return Self::Capture {
-                camera: device_index,
+                cameras: device_indexes,
                 timeout: timeout,
                 sleep_time: sleep_time,
             };
