@@ -41,6 +41,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             cameras,
             timeout,
             sleep_time,
+            names,
         } => {
             let devices_vec = get_deivces()?;
             let mut devices: HashMap<usize, Retained<AVCaptureDevice>> = HashMap::new();
@@ -54,7 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 if sleep_time.is_awake() {
                     for (i, d) in &devices {
                         let img_data = capture_img(&d)?;
-                        save_image(&img_data, now, *i)?;
+                        save_image(&img_data, now, names.get(i).unwrap_or(&i.to_string()))?;
                     }
                 }
             }
@@ -62,10 +63,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn save_image(img_data: &Vec<u8>, now: DateTime<Local>, i: usize) -> Result<(), Box<dyn Error>> {
+fn save_image(
+    img_data: &Vec<u8>,
+    now: DateTime<Local>,
+    parent_dir: &str,
+) -> Result<(), Box<dyn Error>> {
     let the_date = now.date_naive();
     let date_str = the_date.format("%Y-%m-%d");
-    let dir = format!("{}/{}", i, date_str);
+    let dir = format!("{}/{}", parent_dir, date_str);
     fs::create_dir_all(&dir)?;
     let now_str = now.format("%Y-%m-%d_%H-%M-%S");
     fs::write(format!("{}/{}.jpg", dir, now_str), &img_data)?;
@@ -117,6 +122,7 @@ enum Config {
         cameras: Vec<usize>,
         timeout: TimeDelta,
         sleep_time: SleepTime,
+        names: HashMap<usize, String>,
     },
 }
 
@@ -155,9 +161,33 @@ impl Config {
                     .value_name("HH.MM-HH.MM")
                     .required(false)
                     .requires("capture"),
+            )
+            .arg(
+                Arg::with_name("name")
+                    .long("name")
+                    .value_name("CAM_ID CAM_NAME")
+                    .takes_value(true)
+                    .multiple(true)
+                    .number_of_values(2)
+                    .requires("capture"),
             );
 
         let matches = app.get_matches();
+
+        let names: HashMap<usize, String> = matches
+            .values_of("name")
+            .map(|vals| {
+                let v: Vec<&str> = vals.collect();
+                v.chunks_exact(2)
+                    .map(|pair| {
+                        (
+                            pair[0].parse::<usize>().expect("Must be a number"),
+                            pair[1].to_owned(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         if matches.is_present("list") {
             return Self::List;
@@ -178,6 +208,7 @@ impl Config {
                 cameras: device_indexes,
                 timeout: timeout,
                 sleep_time: sleep_time,
+                names: names,
             };
         }
     }
