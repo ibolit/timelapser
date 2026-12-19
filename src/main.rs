@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::error::Error;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -41,7 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             timeout,
             sleep_time,
         } => {
-            let device = get_deivces()?[camera].clone();
+            let device = get_deivces()?[&camera].clone();
             let mut ticker = Ticker::new(timeout);
             loop {
                 let now = ticker.get_tick_time_blocking();
@@ -105,7 +106,7 @@ impl Ticker {
 enum Config {
     List,
     Capture {
-        camera: usize,
+        camera: String,
         timeout: TimeDelta,
         sleep_time: SleepTime,
     },
@@ -126,7 +127,7 @@ impl Config {
                 Arg::with_name("capture")
                     // .short("c")
                     .long("capture")
-                    .value_name("CAMERA")
+                    .value_name("CAMERA_ID")
                     .required(false),
             )
             .arg(
@@ -151,7 +152,10 @@ impl Config {
         if matches.is_present("list") {
             return Self::List;
         } else {
-            let device_index = value_t!(matches, "capture", usize).unwrap_or_else(|e| e.exit());
+            let device_id = matches
+                .value_of("capture")
+                .expect("Camera ID is not provided")
+                .to_owned();
             let timeout = matches
                 .value_of("timeout")
                 .unwrap_or("1")
@@ -163,7 +167,7 @@ impl Config {
             let sleep_time =
                 SleepTime::from_time_str(sleep_time).expect("Bad format for sleep time interval");
             return Self::Capture {
-                camera: device_index,
+                camera: device_id,
                 timeout: timeout,
                 sleep_time: sleep_time,
             };
@@ -220,7 +224,7 @@ impl SleepTime {
     }
 }
 
-fn get_deivces() -> Result<Vec<Retained<AVCaptureDevice>>, Box<dyn Error>> {
+fn get_deivces() -> Result<HashMap<String, Retained<AVCaptureDevice>>, Box<dyn Error>> {
     unsafe {
         let media_type = AVMediaTypeVideo.ok_or("AVMediaTypeVideo unavailable")?;
 
@@ -231,9 +235,14 @@ fn get_deivces() -> Result<Vec<Retained<AVCaptureDevice>>, Box<dyn Error>> {
             return Err("No cameras found".into());
         }
 
-        let devices: Vec<Retained<AVCaptureDevice>> = devices.iter().collect();
+        let mut ret = HashMap::new();
+        for d in devices {
+            ret.insert(d.uniqueID().to_string(), d);
+        }
 
-        Ok(devices)
+        // let devices: Vec<Retained<AVCaptureDevice>> = devices.iter().collect();
+
+        Ok(ret)
     }
 }
 
@@ -242,7 +251,7 @@ fn list_cameras() -> Result<(), Box<dyn Error>> {
         let devices = get_deivces()?;
         // Print all available cameras with their index, name, and unique ID
         println!("Available cameras:");
-        for (i, dev) in devices.iter().enumerate() {
+        for (i, dev) in devices.values().enumerate() {
             let img_data = capture_img(&dev)?;
             fs::write(
                 format!("{}_{}_{}.jpg", i, dev.localizedName(), dev.uniqueID()),
