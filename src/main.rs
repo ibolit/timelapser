@@ -231,7 +231,8 @@ fn get_deivces() -> Result<Vec<Retained<AVCaptureDevice>>, Box<dyn Error>> {
             return Err("No cameras found".into());
         }
 
-        let devices: Vec<Retained<AVCaptureDevice>> = devices.iter().collect();
+        let mut devices: Vec<Retained<AVCaptureDevice>> = devices.iter().collect();
+        devices.sort_by_key(|x| x.uniqueID());
 
         Ok(devices)
     }
