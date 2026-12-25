@@ -39,8 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Config::List => Ok(list_cameras()?),
         Config::Capture {
             cameras,
-            timeout,
-            sleep_time,
+            mut ticker,
             names,
         } => {
             let devices_vec = get_deivces()?;
@@ -49,14 +48,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 devices.insert(c, devices_vec[c].clone());
             }
 
-            let mut ticker = Ticker::new(timeout);
             loop {
                 let now = ticker.get_tick_time_blocking();
-                if sleep_time.is_awake() {
-                    for (i, d) in &devices {
-                        let img_data = capture_img(&d)?;
-                        save_image(&img_data, now, names.get(i).unwrap_or(&i.to_string()))?;
-                    }
+                for (i, d) in &devices {
+                    let img_data = capture_img(&d)?;
+                    save_image(&img_data, now, names.get(i).unwrap_or(&i.to_string()))?;
                 }
             }
         }
@@ -80,17 +76,29 @@ fn save_image(
 struct Ticker {
     timeout: TimeDelta,
     last_frame_moment: Option<DateTime<Local>>,
+    sleep_time: SleepTime,
 }
 
 impl Ticker {
-    fn new(timeout: TimeDelta) -> Self {
+    fn new(timeout: TimeDelta, sleep_time: SleepTime) -> Self {
         Self {
             timeout,
             last_frame_moment: None,
+            sleep_time,
         }
     }
 
     fn get_tick_time_blocking(&mut self) -> DateTime<Local> {
+        let right_now = Local::now();
+        if !self.sleep_time.is_awake() {
+            let mut diff = self.sleep_time.to - right_now.naive_local().time();
+            if diff.as_seconds_f32() < 0.0 {
+                diff = TimeDelta::hours(24) + diff;
+            }
+            thread::sleep(diff.to_std().unwrap());
+            return Local::now();
+        }
+
         return match &mut self.last_frame_moment {
             None => {
                 let right_now = Local::now();
@@ -120,8 +128,7 @@ enum Config {
     List,
     Capture {
         cameras: Vec<usize>,
-        timeout: TimeDelta,
-        sleep_time: SleepTime,
+        ticker: Ticker,
         names: HashMap<usize, String>,
     },
 }
@@ -204,10 +211,12 @@ impl Config {
             let sleep_time = matches.value_of("sleep");
             let sleep_time =
                 SleepTime::from_time_str(sleep_time).expect("Bad format for sleep time interval");
+
+            let ticker = Ticker::new(timeout, sleep_time);
+
             return Self::Capture {
                 cameras: device_indexes,
-                timeout: timeout,
-                sleep_time: sleep_time,
+                ticker,
                 names: names,
             };
         }
